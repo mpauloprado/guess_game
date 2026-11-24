@@ -12,3 +12,4 @@ db/*
 bin/
 *.lock
 
+.env

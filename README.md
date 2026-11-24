@@ -1,153 +1,166 @@
-# Jogo de Adivinhação com Flask
+# Jogo de adivinhação com Docker Compose
 
-Este é um simples jogo de adivinhação desenvolvido utilizando o framework Flask. O jogador deve adivinhar uma senha criada aleatoriamente, e o sistema fornecerá feedback sobre o número de letras corretas e suas respectivas posições.
+Trabalho prático da Unidade 1 (Docker). Estrutura em Docker Compose para o
+[jogo de adivinhação](https://github.com/fams/guess_game): o NGINX serve o frontend React e
+balanceia a carga entre várias instâncias do backend Flask, e o PostgreSQL guarda os jogos
+num volume.
 
-## Funcionalidades
+O código do jogo (`guess/`, `repository/`, `run.py` e `frontend/src/`) não foi alterado. O
+README original do jogo está em [`docs/README_JOGO.md`](docs/README_JOGO.md).
 
-- Criação de um novo jogo com uma senha fornecida pelo usuário.
-- Adivinhe a senha e receba feedback se as letras estão corretas e/ou em posições corretas.
-- As senhas são armazenadas  utilizando base64.
-- As adivinhações incorretas retornam uma mensagem com dicas.
-  
-## Requisitos
+## Como rodar
 
-- Python 3.8+ - 3.12
-- Flask
-- Um banco de dados local (ou um mecanismo de armazenamento configurado em `current_app.db`)
-- node 18.17.0
+Precisa do Docker com Docker Compose.
 
-## Instalação
+```bash
+git clone https://github.com/mpauloprado/guess_game.git
+cd guess_game
+docker compose up -d --build
+```
 
-1. Clone o repositório:
+Depois acesse **http://localhost**
 
-   ```bash
-   git clone https://github.com/fams/guess_game.git
-   cd guess-game
-   ```
+A primeira vez demora alguns minutos (build do React e instalação das dependências do
+Python). Com `docker compose ps` dá para acompanhar: quando os 5 containers estiverem
+`healthy`, o jogo está pronto.
 
-2. Crie um ambiente virtual e ative-o:
+Se a porta 80 estiver ocupada: `HTTP_PORT=8080 docker compose up -d --build` e acesse
+http://localhost:8080.
 
-   ```bash
-   python3 -m venv venv
-   source venv/bin/activate  # Linux/Mac
-   venv\Scripts\activate  # Windows
-   ```
+Para jogar: em **Maker** (http://localhost/maker) você cria um jogo com uma palavra e recebe
+o `game_id`; em **Breaker** (http://localhost/breaker) você informa o `game_id` e tenta
+adivinhar a palavra.
 
-3. Instale as dependências:
+Outros comandos:
 
-   ```bash
-   pip install -r requirements.txt
-   ```
+```bash
+docker compose ps                        # estado dos containers
+docker compose logs -f backend           # logs dos backends
+docker compose down                      # para e mantém os dados
+docker compose down -v                   # para e apaga os dados
+BACKEND_REPLICAS=5 docker compose up -d  # muda o número de backends
+```
 
-4. Configure o banco de dados com as variáveis de ambiente no arquivo start-backend.sh
-    1. Para sqlite
+## Como ficou a estrutura
 
-        ```bash
-            export FLASK_APP="run.py"
-            export FLASK_DB_TYPE="sqlite"            # Use SQLITE
-            export FLASK_DB_PATH="caminho/db.sqlite" # caminho do banco
-        ```
+```
+navegador -> nginx (porta 80)
+               /       -> arquivos do React
+               /api/*  -> backend x3 (round-robin) -> db (PostgreSQL, volume db-data)
+```
 
-    2. Para Postgres
+| Serviço | Imagem | O que faz |
+|---|---|---|
+| `nginx` | `guess-game-frontend` (build de `frontend/Dockerfile`) | Serve o React e faz o proxy reverso e o balanceamento |
+| `backend` | `guess-game-backend` (build do `Dockerfile`) | API Flask do jogo, 3 réplicas |
+| `db` | `postgres` | Banco do jogo |
 
-        ```bash
-            export FLASK_APP="run.py"
-            export FLASK_DB_TYPE="postgres"       # Use postgres
-            export FLASK_DB_USER="postgres"       # Usuário do banco
-            export FLASK_DB_NAME="postgres"       # Nome do Banco
-            export FLASK_DB_PASSWORD="secretpass" # Senha do banco
-            export FLASK_DB_HOST="localhost"      # Hostname
-            export FLASK_DB_PORT="5432"           # Porta
-        ```
+Arquivos que eu criei: `docker-compose.yml`, `Dockerfile` (backend), `frontend/Dockerfile`,
+`nginx/nginx.conf`, `postgres/init.sql`, `docker/backend-healthcheck.py`, `.env.example` e
+`.dockerignore`. No `.gitignore` tirei as linhas que impediam de versionar o Dockerfile e o
+compose.
 
-    3. Para DynamoDB
+## Decisões
 
-        ```bash
-        export FLASK_APP="run.py"
-        export FLASK_DB_TYPE="dynamodb"       # Use postgres
-        export AWS_DEFAULT_REGION="us-east-1" # AWS region
-        export AWS_ACCESS_KEY_ID="FAKEACCESSKEY123456" 
-        export AWS_SECRET_ACCESS_KEY="FakeSecretAccessKey987654321"
-        export AWS_SESSION_TOKEN="FakeSessionTokenABCDEFGHIJKLMNOPQRSTUVXYZ1234567890"
-        ```
+**Backend.** Imagem `python:3.12-slim`, a versão do projeto. Usei o gunicorn em vez do
+`flask run`, que é só para desenvolvimento. Cada container roda 1 processo com 4 threads; para
+aguentar mais carga a ideia é subir mais réplicas. O processo roda com um usuário sem
+privilégio.
 
-5. Execute o backend
+**Frontend.** Dockerfile em duas etapas: o `node:18` (versão do projeto) faz o
+`npm run build`, e a imagem final é só o NGINX com os arquivos gerados. No build o
+`REACT_APP_BACKEND_URL` fica como `/api`, então o navegador chama o próprio NGINX e não
+precisa saber onde estão os backends.
 
-   ```bash
-   ./start-backend.sh &
-   ```
+**Balanceamento.** O serviço `backend` tem 3 réplicas (`deploy.replicas`). O DNS do Docker
+responde ao nome `backend` com o IP de todas elas, e o `upstream` do NGINX usa
+`server backend:5000 resolve`, distribuindo em round-robin. O NGINX consulta o DNS a cada 5 s,
+então acompanha quando uma réplica reinicia e troca de IP ou quando o número de réplicas muda.
+Se uma réplica falhar, o `proxy_next_upstream` manda a requisição para outra. Cada resposta da
+API vem com o cabeçalho `X-Upstream`, que mostra qual réplica atendeu:
 
-6. Cuidado! verifique se o seu linux está lendo o arquivo .sh com fim de linha do windows CRLF. Para verificar utilize o vim -b start-backend.sh
+```bash
+for i in $(seq 9); do curl -s -D - -o /dev/null http://localhost/api/health | grep -i x-upstream; done
+```
 
-## Frontend
-No diretorio de frontend
+**Volume.** O banco usa o volume nomeado `db-data`, então os jogos continuam lá depois de um
+`docker compose down`, de recriar containers ou de trocar versões. O `postgres/init.sql` cria
+a tabela `game` na primeira subida, para as 3 réplicas não tentarem criar a tabela ao mesmo
+tempo.
 
-1. Instale o node com o nvm. Se não tiver o nvm instalado, siga o [tutorial](https://github.com/nvm-sh/nvm?tab=readme-ov-file#installing-and-updating)
+**Redes.** `web` é a rede do NGINX com a porta publicada. `app` é interna
+(`internal: true`) e liga NGINX, backends e banco; backend e banco não ficam acessíveis de
+fora.
 
-    ```bash
-    nvm install 18.17.0
-    nvm use 18.17.0
-    # Habilite o yarn
-    corepack enable
-    ```
+**Resiliência.** Todos os serviços têm `restart: unless-stopped`. Cada um tem healthcheck e o
+`depends_on` com `service_healthy` faz subir na ordem banco, backends e NGINX.
 
-2. Instale as dependências do node com o npm:
+Um problema que apareceu nos testes: o backend abre uma conexão com o banco quando inicia e
+não reconecta. Se o banco reinicia, o backend continua no ar mas toda jogada dá erro 500. Como
+não é para mexer no código do jogo, resolvi no healthcheck (`docker/backend-healthcheck.py`):
+ele joga uma partida de teste e, se o banco estiver no ar mas a aplicação responder 500,
+encerra o processo, e o Docker sobe o container de novo já conectado.
 
-    ```bash
-    npm install
-    ```
+Obs.: o Docker não reinicia container parado com `docker stop` ou `docker kill`, porque
+considera parada manual. Para simular uma falha é preciso encerrar o processo de dentro:
 
-3. Exporte a url onde está executando o backend e execute o backend.
+```bash
+docker exec guess-game-backend-2 python -c "import os,signal; os.kill(1, signal.SIGTERM)"
+```
 
-   ```bash
-    export REACT_APP_BACKEND_URL=http://localhost:5000
-    yarn start
-   ```
+## Como atualizar cada componente
 
-## Como Jogar
+As versões das imagens são variáveis no `docker-compose.yml`, com valor padrão. Para atualizar
+é só trocar a versão (no `.env`, copiando do `.env.example`) e rodar o `up` de novo. O Compose
+recria só o serviço que mudou e os dados ficam no volume.
 
-### 1. Criar um novo jogo
+| Variável | Padrão | Componente |
+|---|---|---|
+| `BACKEND_VERSION` | `1.0.0` | backend |
+| `FRONTEND_VERSION` | `1.0.0` | NGINX + frontend |
+| `POSTGRES_VERSION` | `16.6-alpine` | banco |
+| `REGISTRY` | vazio | prefixo de registry, ex.: `ghcr.io/usuario/` |
+| `BACKEND_REPLICAS` | `3` | número de backends |
+| `HTTP_PORT` | `80` | porta no host |
 
-Acesse a url do frontend http://localhost:3000
+Backend:
 
-Digite uma frase secreta
+```bash
+# no .env: BACKEND_VERSION=1.0.1
+docker compose up -d --build backend
+```
 
-Envie
+Frontend / NGINX:
 
-Salve o game-id
+```bash
+# no .env: FRONTEND_VERSION=1.0.1
+docker compose up -d --build nginx
+```
 
+Banco (nova versão dentro da mesma versão principal):
 
-### 2. Adivinhar a senha
+```bash
+# no .env: POSTGRES_VERSION=16.8-alpine
+docker compose up -d db
+```
 
-Acesse a url do frontend http://localhost:3000
+Trocar a versão principal do Postgres (16 para 17, por exemplo) exige migrar os dados com
+`pg_dump`/`pg_restore`.
 
-Vá para o endponint breaker
+Para voltar à versão anterior, é só voltar a variável e rodar `docker compose up -d <serviço>`.
+Com `REGISTRY` definido, `docker compose push` publica as imagens e em outro servidor basta
+`docker compose pull` e `docker compose up -d`.
 
-entre com o game_id que foi gerado pelo Creator
+## Testes que fiz
 
-Tente adivinhar
+Docker 28.5.2 e Compose 2.40.3 no Linux:
 
-## Estrutura do Código
+- jogo pelo navegador e pela API (`/api/create` e `/api/guess`), com palpite errado e certo;
+- balanceamento: 12 requisições divididas 4/4/4 entre as réplicas;
+- derrubei um backend (comando acima): ele reiniciou sozinho e as jogadas feitas enquanto isso
+  funcionaram;
+- `docker compose down` e `up`: o jogo criado antes continuou lá;
+- reiniciei o banco: os backends se recuperaram pelo healthcheck em poucos segundos;
+- troquei o backend para 1.0.1: só os 3 backends foram recriados; depois voltei para 1.0.0.
 
-### Rotas:
-
-- **`/create`**: Cria um novo jogo. Armazena a senha codificada em base64 e retorna um `game_id`.
-- **`/guess/<game_id>`**: Permite ao usuário adivinhar a senha. Compara a adivinhação com a senha armazenada e retorna o resultado.
-
-### Classes Importantes:
-
-- **`Guess`**: Classe responsável por gerenciar a lógica de comparação entre a senha e a tentativa do jogador.
-- **`WrongAttempt`**: Exceção personalizada que é levantada quando a tentativa está incorreta.
-
-
-
-## Melhorias Futuras
-
-- Implementar autenticação de usuário para salvar e carregar jogos.
-- Adicionar limite de tentativas.
-- Melhorar a interface de feedback para as tentativas de adivinhação.
-
-## Licença
-
-Este projeto está licenciado sob a [MIT License](LICENSE).
-
+Versões: Python 3.12, Node 18.20.8 (só no build), NGINX 1.28, PostgreSQL 16.6, gunicorn 23.0.0.
