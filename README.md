@@ -113,7 +113,8 @@ for i in $(seq 9); do curl -s -D - -o /dev/null http://localhost/api/health | gr
 1..9 | % { (Invoke-WebRequest http://localhost/api/health -UseBasicParsing).Headers['X-Upstream'] }
 ```
 
-Cada linha mostra o IP da réplica que atendeu; os IPs se repetem em rodízio.
+Cada linha mostra o IP da réplica que atendeu; os IPs se repetem em rodízio. Se subiu em
+outra porta (`HTTP_PORT`), troque `http://localhost` por `http://localhost:8080` no comando.
 
 **Volume.** O banco usa o volume nomeado `db-data`, então os jogos continuam lá depois de um
 `docker compose down`, de recriar containers ou de trocar versões. O `postgres/init.sql` cria
@@ -142,8 +143,9 @@ docker exec guess-game-backend-2 python -c "import os,signal; os.kill(1, signal.
 ```
 
 O jogo continua funcionando, porque o NGINX manda as requisições para as outras réplicas. Para
-confirmar que o container reiniciou, o contador de reinícios passa a 1 e o `docker compose ps`
-mostra esse backend com menos tempo em "Up":
+confirmar que o container reiniciou, o contador de reinícios passa a 1 e, no `docker compose ps`,
+a coluna STATUS mostra esse backend com menos tempo em "Up" que os outros. A coluna CREATED não
+muda, porque o container é o mesmo; só o processo dentro dele foi reiniciado:
 
 ```bash
 docker inspect -f "{{.RestartCount}}" guess-game-backend-2
