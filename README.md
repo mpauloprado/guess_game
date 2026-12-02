@@ -24,8 +24,20 @@ A primeira vez demora alguns minutos (build do React e instalação das dependê
 Python). Com `docker compose ps` dá para acompanhar: quando os 5 containers estiverem
 `healthy`, o jogo está pronto.
 
-Se a porta 80 estiver ocupada: `HTTP_PORT=8080 docker compose up -d --build` e acesse
-http://localhost:8080.
+Se a porta 80 estiver ocupada, suba em outra porta e acesse http://localhost:8080:
+
+```bash
+# Linux / macOS
+HTTP_PORT=8080 docker compose up -d --build
+```
+
+```powershell
+# Windows (PowerShell); a variável vale até fechar o terminal
+$env:HTTP_PORT = 8080; docker compose up -d --build
+```
+
+Outra opção, que vale nos dois sistemas: copiar o `.env.example` para `.env` e trocar o
+`HTTP_PORT` nele.
 
 Para jogar: em **Maker** (http://localhost/maker) você cria um jogo com uma palavra e recebe
 o `game_id`; em **Breaker** (http://localhost/breaker) você informa o `game_id` e tenta
@@ -38,7 +50,18 @@ docker compose ps                        # estado dos containers
 docker compose logs -f backend           # logs dos backends
 docker compose down                      # para e mantém os dados
 docker compose down -v                   # para e apaga os dados
-BACKEND_REPLICAS=5 docker compose up -d  # muda o número de backends
+```
+
+Para mudar o número de backends:
+
+```bash
+# Linux / macOS
+BACKEND_REPLICAS=5 docker compose up -d
+```
+
+```powershell
+# Windows (PowerShell)
+$env:BACKEND_REPLICAS = 5; docker compose up -d
 ```
 
 ## Como ficou a estrutura
@@ -57,8 +80,9 @@ navegador -> nginx (porta 80)
 
 Arquivos que eu criei: `docker-compose.yml`, `Dockerfile` (backend), `frontend/Dockerfile`,
 `nginx/nginx.conf`, `postgres/init.sql`, `docker/backend-healthcheck.py`, `.env.example` e
-`.dockerignore`. No `.gitignore` tirei as linhas que impediam de versionar o Dockerfile e o
-compose.
+`.dockerignore`. No `.gitignore` só acrescentei a linha `.env`, para o arquivo de
+configuração local não ir para o Git. A versão atual do `.gitignore` original já não impede
+versionar o `Dockerfile` e o `docker-compose.yml`.
 
 ## Decisões
 
@@ -80,8 +104,16 @@ Se uma réplica falhar, o `proxy_next_upstream` manda a requisição para outra.
 API vem com o cabeçalho `X-Upstream`, que mostra qual réplica atendeu:
 
 ```bash
+# Linux / macOS
 for i in $(seq 9); do curl -s -D - -o /dev/null http://localhost/api/health | grep -i x-upstream; done
 ```
+
+```powershell
+# Windows (PowerShell)
+1..9 | % { (Invoke-WebRequest http://localhost/api/health -UseBasicParsing).Headers['X-Upstream'] }
+```
+
+Cada linha mostra o IP da réplica que atendeu; os IPs se repetem em rodízio.
 
 **Volume.** O banco usa o volume nomeado `db-data`, então os jogos continuam lá depois de um
 `docker compose down`, de recriar containers ou de trocar versões. O `postgres/init.sql` cria
@@ -105,7 +137,17 @@ Obs.: o Docker não reinicia container parado com `docker stop` ou `docker kill`
 considera parada manual. Para simular uma falha é preciso encerrar o processo de dentro:
 
 ```bash
+# igual no Linux e no Windows
 docker exec guess-game-backend-2 python -c "import os,signal; os.kill(1, signal.SIGTERM)"
+```
+
+O jogo continua funcionando, porque o NGINX manda as requisições para as outras réplicas. Para
+confirmar que o container reiniciou, o contador de reinícios passa a 1 e o `docker compose ps`
+mostra esse backend com menos tempo em "Up":
+
+```bash
+docker inspect -f "{{.RestartCount}}" guess-game-backend-2
+docker compose ps
 ```
 
 ## Como atualizar cada componente
